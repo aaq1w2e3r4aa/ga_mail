@@ -2293,6 +2293,43 @@ function makeDownloadUrl(url, basePath = state.mailDetailPath || state.mailListP
   return makeUrl(resolved, guessRequestKind(resolved, "portal"));
 }
 
+async function downloadAttachment(link) {
+  const name = link.querySelector(".attachment-name")?.textContent?.trim() || link.getAttribute("download") || "附件";
+  const url = link.href;
+  showToast(`开始下载：${name}`);
+  try {
+    const res = await fetch(url, { credentials: "include" });
+    const contentType = res.headers.get("content-type") || "";
+    const textLikeError = !res.ok || /text\/html|application\/json|text\/plain/i.test(contentType);
+    if (textLikeError) {
+      const text = await res.text();
+      const data = parseMaybeJson(text);
+      const message = data?.error || stripTags(text).slice(0, 120) || `HTTP ${res.status}`;
+      throw new Error(message);
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const download = document.createElement("a");
+    download.href = objectUrl;
+    download.download = name;
+    document.body.appendChild(download);
+    download.click();
+    download.remove();
+    URL.revokeObjectURL(objectUrl);
+  } catch (error) {
+    showToast(`附件下载失败：${error.message}`);
+  }
+}
+
+function stripTags(value) {
+  return String(value || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function updateSummary() {
   const total = state.mailTotal || state.mails.length;
   const attachCount = state.mails.reduce((sum, mail) => sum + (mail.attachments?.length || (mail.attachmentHint ? 1 : 0)), 0);
@@ -2336,8 +2373,8 @@ document.querySelector("#mailList").addEventListener("keydown", (event) => {
 document.querySelector("#mailDetail").addEventListener("click", (event) => {
   const attachment = event.target.closest(".attachment");
   if (attachment) {
-    const name = attachment.querySelector(".attachment-name")?.textContent?.trim() || "附件";
-    showToast(`开始下载：${name}`);
+    event.preventDefault();
+    downloadAttachment(attachment);
     return;
   }
   if (!event.target.closest("[data-detail-back]")) return;

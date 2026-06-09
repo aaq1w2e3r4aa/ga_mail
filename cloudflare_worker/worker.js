@@ -119,6 +119,10 @@ async function downloadResolvedFile(fileUrl, displayName, request) {
   headers.set("X-Requested-With", "net.whir.emp.enduser");
   try {
     const res = await tcpFetch(target.toString(), { method: "GET", headers, redirect: "follow" });
+    if (shouldRejectAttachmentResponse(res, displayName)) {
+      const text = await res.text();
+      return attachmentErrorResponse(text, res.status, target.toString());
+    }
     const outHeaders = new Headers();
     outHeaders.set("Content-Type", res.headers.get("content-type") || "application/octet-stream");
     outHeaders.set("Content-Disposition", "attachment; filename*=UTF-8''" + encodeURIComponent(sanitizeFileName(displayName)));
@@ -127,6 +131,32 @@ async function downloadResolvedFile(fileUrl, displayName, request) {
   } catch (error) {
     return proxyErrorResponse(error, target.toString());
   }
+}
+
+function shouldRejectAttachmentResponse(res, displayName) {
+  if (res.status < 200 || res.status >= 300) return true;
+  const contentType = res.headers.get("content-type") || "";
+  if (/text\/html|application\/xhtml\+xml/i.test(contentType) && !/\.html?$/i.test(displayName || "")) return true;
+  return false;
+}
+
+function attachmentErrorResponse(text, status, target) {
+  const excerpt = stripHtml(text).slice(0, 500);
+  return jsonResponse({
+    ok: false,
+    error: excerpt || "附件下载失败，远端没有返回文件内容。",
+    status,
+    target,
+  }, status >= 400 ? status : 502);
+}
+
+function stripHtml(value) {
+  return String(value || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function copyResponse(res, target) {

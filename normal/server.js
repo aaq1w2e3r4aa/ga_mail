@@ -250,6 +250,15 @@ function downloadResolvedFile(fileUrl, displayName, req, res) {
       return downloadResolvedFile(downloadRes.headers.location, displayName, req, res);
     }
     const contentType = downloadRes.headers["content-type"] || "application/octet-stream";
+    if (shouldRejectAttachmentResponse(downloadRes.statusCode || 0, contentType, displayName)) {
+      const chunks = [];
+      downloadRes.on("data", (chunk) => chunks.push(chunk));
+      downloadRes.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        sendAttachmentError(res, text, downloadRes.statusCode || 502, target.toString());
+      });
+      return;
+    }
     const filename = sanitizeFileName(displayName || path.basename(target.pathname));
     const responseHeaders = {
       "Content-Type": contentType,
@@ -264,6 +273,34 @@ function downloadResolvedFile(fileUrl, displayName, req, res) {
     send(res, 502, JSON.stringify({ error: error.message, target: target.toString() }), { "Content-Type": "application/json; charset=utf-8" });
   });
   downloadReq.end();
+}
+
+function shouldRejectAttachmentResponse(status, contentType, displayName) {
+  if (status < 200 || status >= 300) return true;
+  if (/text\/html|application\/xhtml\+xml/i.test(contentType || "") && !/\.html?$/i.test(displayName || "")) return true;
+  return false;
+}
+
+function sendAttachmentError(res, text, status, target) {
+  const payload = JSON.stringify({
+    ok: false,
+    error: stripHtml(text).slice(0, 500) || "附件下载失败，远端没有返回文件内容。",
+    status,
+    target,
+  });
+  send(res, status >= 400 ? status : 502, payload, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+  });
+}
+
+function stripHtml(value) {
+  return String(value || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 const server = http.createServer(async (req, res) => {
