@@ -6,6 +6,10 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
+    "happy-dom": "^20.14.6",
     "wrangler": "latest"
+  },
+  "dependencies": {
+    "htmlparser2": "^10.1.0"
   }
 }

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>政邮助手</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=calendar9" />
   </head>
   <body>
     <main class="app-shell">
@@ -18,6 +18,7 @@
           <button class="nav-item active" data-target="login" type="button">
             <span>登录</span>
           </button>
+          <button class="nav-item" data-target="settings" type="button"><span>设置</span></button>
           <button class="nav-item" data-target="mail" type="button">
             <span>邮件</span>
           </button>
@@ -30,6 +31,7 @@
           <button class="nav-item active" data-target="login" type="button">
             <span>登录</span>
           </button>
+          <button class="nav-item" data-target="settings" type="button"><span>设置</span></button>
           <button class="nav-item" data-target="mail" type="button">
             <span>邮件</span>
           </button>
@@ -123,7 +125,30 @@
             </details>
           </article>
 
-          <article class="page" data-page="settings">
+          <article class="page" data-page="settings">            <section class="surface-panel hidden" id="programPanel" aria-labelledby="programTitle">
+              <div class="qq-actions">
+                <strong id="programTitle">后台任务总开关</strong>
+                <button class="tonal-button" id="programToggle" type="button" disabled>读取中…</button>
+              </div>
+              <p id="programStatus" role="status"></p>
+              <small id="scheduleStatus"></small>
+              <button type="button" class="filled-button" hidden id="resumeNow">临时开启</button>
+              <details id="ruleEditor" hidden>
+                <summary>工作日暂停时段 · 北京时间</summary>
+                <div id="rulePeriods"></div>
+                <button type="button" id="addRulePeriod">＋ 添加时段</button>
+                <p>节假日全天运行，调休补班按工作日处理。</p>
+                <label>特殊日期 <input type="date" id="specialDay"></label>
+                <select id="dayKind"><option value="openDates">按工作日</option><option value="closedDates">按休息日</option></select>
+                <button type="button" id="setDay">添加</button>
+                <div id="dateList"></div>
+                <button type="button" class="tonal-button" id="saveRule">保存规则</button>
+                <span role="status" id="ruleMsg"></span>
+              </details>
+              <small>停止后暂停定时查信、微信推送、QQ 发送和重试。仍可网页登录、查信和下载附件。</small>
+            </section>
+
+
             <section class="hero-band">
               <div>
                 <p class="eyebrow">接口配置</p>
@@ -199,15 +224,12 @@
       </section>
 
       <nav class="bottom-nav" aria-label="底部导航">
-        <button class="nav-item active" data-target="login" type="button">
-          <span>登录</span>
-        </button>
-        <button class="nav-item" data-target="mail" type="button">
-          <span>邮件</span>
-        </button>
+        <button class="nav-item active" data-target="login" type="button"><span>登录</span></button>
+        <button class="nav-item" data-target="mail" type="button"><span>邮件</span></button>
+        <button class="nav-item" data-target="settings" type="button"><span>设置</span></button>
       </nav>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
-    <script src="./app.js"></script>
+    <script src="./app.js?v=download8"></script>
   </body>
 </html>

@@ -745,7 +745,7 @@ select:focus {
 .bottom-nav {
   min-height: calc(70px + env(safe-area-inset-bottom));
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   padding: 6px 10px max(6px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--outline);
@@ -1064,3 +1064,27 @@ select:focus {
     padding-right: 12px;
   }
 }
+
+.qq-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.qq-send { background:var(--primary); color:white; padding:9px 14px; border:0; border-radius:20px; font-size:14px; cursor:pointer; }
+.qq-send:disabled { opacity:.55; cursor:default; }
+.qq-result { font-size:13px; color:#09654c; }
+.qq-result.failed { color:#ad322a; }
+.qq-result:empty { display:none; }
+
+.rule-editor { display:grid; gap:10px; margin:12px 0; }
+.rule-days,.rule-period,.rule-dates { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.rule-period input { width:125px; padding:8px; }
+
+#programPanel {line-height:1.6;min-width:0}
+#programPanel [hidden]{display:none!important}
+#programPanel small{display:block;color:#52637a;margin:8px 0}
+#programStatus{font-weight:700;color:#126656;margin:10px 0 0}
+#ruleEditor{border-top:1px solid #dbe5ef;margin-top:12px;padding-top:10px;font-size:14px}
+#ruleEditor summary{cursor:pointer;color:#1767b1;font-weight:650}
+#ruleEditor :is(input,select,button){border:1px solid #d1dfec;padding:7px;border-radius:9px;margin:4px 0;background:#f6faff;color:#164f84;max-width:100%}
+#ruleEditor .rule-period input{width:108px;min-width:0}
+#ruleEditor #saveRule{background:#1767b1;color:white;margin-right:8px}
+#ruleEditor button:disabled{opacity:.45}
+
+.mail-detail-head .qq-send {display:inline-block!important;visibility:visible!important;min-height:42px;font-weight:650}

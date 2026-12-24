@@ -442,11 +442,12 @@ async function registerDevice() {
 }
 
 async function logout() {
+  if (state.token) await controlRequest("logout").catch(()=>{});
   const response = state.token
     ? await requestPath(APK_CONFIG.endpoints.logout, { method: "POST", payload: {}, target: null })
     : null;
   await clearProxySession();
-  clearLocalSession();
+  clearLocalSession(true);
   return response;
 }
 
@@ -459,7 +460,8 @@ async function clearProxySession() {
   }
 }
 
-function clearLocalSession() {
+function clearLocalSession(revoked = false) {
+  if (!revoked && state.token) controlRequest("logout").catch(()=>{});
   state.token = "";
   state.user = null;
   state.empInfo = "";
@@ -676,7 +678,89 @@ function extractUserInfo(responseJson) {
   return data;
 }
 
+function controlRequest(action) {
+  return fetch("/__control",{method:"POST",redirect:"error",keepalive:action==="logout",
+    headers:{Authorization:"Bearer "+state.token},body:action});
+}
+
+let controlRevision=0, draft=null;
+const el=id=>document.getElementById(id);
+async function showProgram(action="status"){
+  const rev=++controlRevision, toggle=el("programToggle"), status=el("programStatus");
+  el("programPanel").classList.toggle("hidden",!state.token);
+  if(!state.token){draft=null;el("ruleEditor").hidden=true;el("resumeNow").hidden=true;return}
+  toggle.disabled=true;
+  el("resumeNow").disabled=true;
+  try{
+    const r=await controlRequest(action);
+    if(rev!==controlRevision)return;
+    if(r.status===400){el("ruleMsg").textContent="时间需从早到晚，且不能重叠";return}
+    if(!r.ok)throw Error(r.status===403?"请用后台邮箱重新登录":"状态未确认，请刷新");
+    const info=await r.json(), d=info.schedule;
+    if(rev!==controlRevision)return;
+    const active=info.enabled&&!info.paused;
+    status.textContent=!info.enabled?"总开关已关闭":info.paused?"后台通知已停用":info.missing.length?"缺少配置 "+info.missing.join("、"):d.resumed?"临时开启至 "+d.end:d.allowed?"定时查信已开启":d.unknown?"日历不可用，暂缓查信":"按规则暂停至 "+d.end;
+    el("scheduleStatus").textContent=d.date+" "+d.time+" · "+d.note+(info.last?" · 上次查信 "+info.last.scheduled_at+" "+(info.last.status==="error"?"失败":info.last.status==="success"?"成功":"已建立基线"):"");
+    toggle.textContent=info.enabled?"停止后台任务":"开启后台任务";
+    toggle.onclick=()=>showProgram(info.enabled?"off":"on");
+    const resume=el("resumeNow");
+    resume.hidden=!(active&&d.slot);
+    resume.textContent=d.resumed?"恢复自动暂停":"临时开启至 "+d.end;
+    resume.onclick=()=>showProgram(d.resumed?"cancel":"resume");
+    el("ruleEditor").hidden=false;
+    if(!draft||action.startsWith("rule:")){
+      draft=info.rule;
+      el("rulePeriods").replaceChildren();
+      draft.periods.forEach(addPeriod);
+      drawDates();
+      if(action.startsWith("rule:"))el("ruleMsg").textContent="已保存";
+    }
+  }catch(e){
+    if(rev!==controlRevision)return;
+    status.textContent=e.message;
+    el("scheduleStatus").textContent="";
+    el("resumeNow").hidden=el("ruleEditor").hidden=true;
+    toggle.textContent="刷新状态";toggle.onclick=()=>showProgram();
+  }finally{if(rev===controlRevision)toggle.disabled=el("resumeNow").disabled=false}
+}
+function addPeriod([a,b]){
+  const row=document.createElement("div");
+  row.className="rule-period";
+  row.innerHTML='<input aria-label="暂停时间" type="time"> 至 <input aria-label="恢复时间" type="time"><button type="button">删除</button>';
+  const inputs=row.querySelectorAll("input");
+  inputs[0].value=a;inputs[1].value=b;
+  row.querySelector("button").onclick=()=>{row.remove();el("addRulePeriod").disabled=false};
+  el("rulePeriods").append(row);
+  el("addRulePeriod").disabled=el("rulePeriods").children.length>=3;
+}
+function drawDates(){
+  el("dateList").replaceChildren();
+  for(const key of ["openDates","closedDates"])for(const day of draft[key]){
+    const btn=document.createElement("button");
+    btn.type="button";btn.textContent=day+(key==="openDates"?" 工作日":" 休息日")+" ×";
+    btn.onclick=()=>{draft[key]=draft[key].filter(d=>d!==day);drawDates()};
+    el("dateList").append(btn);
+  }
+}
+el("addRulePeriod").onclick=()=>addPeriod(["",""]);
+el("setDay").onclick=()=>{
+  const day=el("specialDay").value;
+  if(!day)return;
+  for(const k of ["openDates","closedDates"])draft[k]=draft[k].filter(d=>d!==day);
+  draft[el("dayKind").value].push(day);
+  drawDates();el("specialDay").value="";
+};
+el("saveRule").onclick=async()=>{
+  if(el("specialDay").value)el("setDay").click();
+  draft.periods=[...el("rulePeriods").children].map(r=>[...r.querySelectorAll("input")].map(i=>i.value));
+  el("saveRule").disabled=true;
+  await showProgram("rule:"+JSON.stringify(draft));
+  el("saveRule").disabled=false;
+};
+setInterval(()=>{if(state.token&&!document.hidden&&!el("programToggle").disabled)showProgram()},30000);
+
 function updateSession() {
+  showProgram();
   const logged = Boolean(state.token);
   document.querySelector("#connectionLabel").textContent = logged ? "已登录 · 邮件模式" : "未登录";
   const chip = document.querySelector("#sessionChip");
@@ -2204,7 +2288,7 @@ function renderMailDetail(mail, { loading = false } = {}) {
     document.querySelector("#mailDetail").innerHTML = `
       <header class="mail-detail-head">
         <button class="mail-detail-back" type="button" data-detail-back>返回</button>
-        <span class="detail-label">正在加载详情</span>
+        <span class="detail-label">正在加载详情</span><button type="button" class="qq-send" disabled>正文加载后可转发到 QQ 邮箱</button>
         <h3>${escapeHtml(mail.subject)}</h3>
         <dl class="mail-meta">
           <dt>发件人</dt><dd>${escapeHtml(mail.sender || "未知发件人")}</dd>
@@ -2221,7 +2305,11 @@ function renderMailDetail(mail, { loading = false } = {}) {
   document.querySelector("#mailDetail").innerHTML = `
     <header class="mail-detail-head">
       <button class="mail-detail-back" type="button" data-detail-back>返回</button>
-      <span class="detail-label">邮件详情</span>
+      <div class="qq-actions">
+        <span class="detail-label">邮件详情</span>
+        <button type="button" class="qq-send" ${mail.detailError ? "disabled" : ""}>转发正文和附件到 QQ 邮箱</button>
+      </div>
+      <div class="qq-result" role="status"></div>
       <h3>${escapeHtml(mail.subject)}</h3>
       <dl class="mail-meta">
         <dt>发件人</dt><dd>${escapeHtml(mail.sender || "未知发件人")}</dd>
@@ -2245,6 +2333,34 @@ function renderMailDetail(mail, { loading = false } = {}) {
       `).join("")}
     </section>` : ""}
   `;
+  const head = document.querySelector("#mailDetail > .mail-detail-head");
+  const button = head.querySelector(".qq-send");
+  const result = head.querySelector(".qq-result");
+  const id = String(mail.mailId || mail.id);
+  const page = state.mailPageNo || 1;
+  button.onclick = async () => {
+    if (button.disabled || !confirm("将《"+mail.subject+"》的正文和全部可读取附件发送到后台配置的 QQ 邮箱？")) return;
+    button.disabled = true;
+    button.textContent = "发送中…";
+    result.textContent = "正在读取正文和附件，请稍候";
+    try {
+      const response = await fetch("/__send-qq",{
+        method:"POST",credentials:"same-origin",redirect:"error",
+        headers:{"Content-Type":"application/json","Emp-Info":makeEmpInfo()},
+        body:JSON.stringify({id,page,token:state.token,orgId:getCurrentDeptId(),
+          count:attachments.length,expected:hasAttachmentHint})
+      });
+      const data = await response.json();
+      result.textContent = data.message;
+      result.classList.toggle("failed",!response.ok);
+    } catch {
+      result.textContent = "未收到发送结果，请先查看 QQ 收件箱";
+      result.classList.add("failed");
+    } finally {
+      button.disabled = false;
+      button.textContent = "发送到 QQ 邮箱";
+    }
+  };
 }
 
 function sanitizeHtml(html, basePath = state.mailDetailPath || state.mailListPath || APK_CONFIG.homePath) {
@@ -2308,6 +2424,7 @@ async function downloadAttachment(link) {
       throw new Error(message);
     }
     const blob = await res.blob();
+    if(!blob.size)throw Error("附件为空，下载已取消");
     const objectUrl = URL.createObjectURL(blob);
     const download = document.createElement("a");
     download.href = objectUrl;
