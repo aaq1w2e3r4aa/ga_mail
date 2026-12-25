@@ -79,7 +79,7 @@ export async function control(request,env) {
 
 
 
-export const DEFAULT_RULE={timezone:"Asia/Shanghai",workdays:[1,2,3,4,5],periods:[["08:00","12:00"],["14:30","17:30"]],closedDates:[],openDates:[]}
+export const DEFAULT_RULE={timezone:"Asia/Shanghai",workdays:[1,2,3,4,5],periods:[["08:30","11:30"],["15:00","17:00"]],closedDates:[],openDates:[]}
 export function validRule(r){
  const time=x=>typeof x==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x)
  const date=x=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x).toISOString().startsWith(x)
