@@ -45,6 +45,29 @@ var MailRetryCoordinator = class extends DurableObject {
   static {
     __name(this, "MailRetryCoordinator");
   }
+  async beginScan(key) {
+    return this.ctx.storage.transaction(async tx=>{
+      const lock=await tx.get("scanLock");
+      if(lock?.until>Date.now())return null;
+      const id=crypto.randomUUID();
+      await tx.put("scanLock",{id,until:Date.now()+9*60000});
+      const cached=await tx.get("mailSession");
+      if(cached && cached.key!==key)await tx.delete("mailSession");
+      return {id,session:cached?.key===key ? cached.session : null};
+    });
+  }
+  async saveSession(id,key,session) {
+    await this.ctx.storage.transaction(async tx=>{
+      if((await tx.get("scanLock"))?.id!==id)throw Error("SCAN_EXPIRED");
+      if(session)await tx.put("mailSession",{key,session});
+      else await tx.delete("mailSession");
+    });
+  }
+  async endScan(id) {
+    await this.ctx.storage.transaction(async tx=>{
+      if((await tx.get("scanLock"))?.id===id)await tx.delete("scanLock");
+    });
+  }
   async scheduleRetry() {
     const existingAlarm = await this.ctx.storage.getAlarm();
     if (existingAlarm && existingAlarm > Date.now()) return false;
@@ -53,7 +76,7 @@ var MailRetryCoordinator = class extends DurableObject {
   }
   async alarm() {
     try {
-      await runIfAllowed(this.env, Date.now(), { allowDelayedRetry: false, isDelayedRetry: true });
+      await runIfAllowed(this.env, Date.now(), { allowDelayedRetry: false, isDelayedRetry: true, coordinator:this });
     } catch (error) {
       console.error("Mail notifier delayed retry failed", String(error?.message || error));
     }
@@ -513,7 +536,7 @@ async function runIfAllowed(env,scheduledTime,options={}){
  const decision=await plan(db,rule,now,midnight)
  if(state.enabled && decision.allowed)return runMailNotification(env,scheduledTime,options)
 }
-async function runMailNotification(env, scheduledTime, { allowDelayedRetry = true, isDelayedRetry = false } = {}) {
+async function runMailNotification(env, scheduledTime, { allowDelayedRetry = true, isDelayedRetry = false, coordinator } = {}) {
   const gate=await readControl(env);
   if(!gate.enabled || scheduledTime<gate.changed)return;
   const runLog = createRunLog(scheduledTime);
@@ -529,11 +552,17 @@ async function runMailNotification(env, scheduledTime, { allowDelayedRetry = tru
       return;
     }
     requireNotificationConfig(env);
-    session = await createNotificationSession(env);
-    runLog.add(`\u767B\u5F55\u6210\u529F\uFF0C\u54CD\u5E94\u72B6\u6001\u7801: ${session.loginStatus}`);
-    runLog.add(`\u95E8\u6237\u4F1A\u8BDD\u5DF2\u5EFA\u7ACB\uFF0C\u54CD\u5E94\u72B6\u6001\u7801: ${session.portalStatus}`);
     const isInitialized = await notificationBaselineExists(env.MAIL_STATE);
-    const mails = await fetchMailboxMails(session, env.MAIL_STATE, env.MAIL_PAGE_LIMIT, isInitialized, runLog);
+    const store=coordinator || env.MAIL_RETRY.getByName(MAIL_RETRY_OBJECT_NAME);
+    const key=JSON.stringify([gate.changed,env.MAIL_USERNAME,env.MAIL_ORG_ID,env.MAIL_SKIN,env.MAIL_LOGIN_TYPE]);
+    const scan=await store.beginScan(key);
+    if(!scan){runLog.add("已有查信任务运行，跳过本轮");return}
+    let mails;
+    try {
+      ({session,mails}=await readWithSession(env,store,scan,key,isInitialized,runLog));
+    } finally {
+      await store.endScan(scan.id);
+    }
     scannedCount = mails.length;
     runLog.add(`\u672C\u8F6E\u5171\u626B\u63CF\u5230 ${scannedCount} \u5C01\u90AE\u4EF6`);
     if (!isInitialized) {
@@ -613,11 +642,6 @@ async function runMailNotification(env, scheduledTime, { allowDelayedRetry = tru
     runLog.add(`\u4EFB\u52A1\u5F02\u5E38\uFF1A${sanitizeLogDetail(error)}`);
     console.error("Mail notifier failed", String(error?.message || error));
   } finally {
-    await logoutNotificationSession(session).catch((error) => {
-      console.warn("Mail notifier: logout failed", String(error?.message || error));
-      runLog.add(`\u9000\u51FA\u767B\u5F55\u5931\u8D25\uFF1A${sanitizeLogDetail(error)}`);
-    });
-    if (session?.usertoken) runLog.add("\u9000\u51FA\u767B\u5F55\u5B8C\u6210");
     if (failure && allowDelayedRetry && isRetryableMailConnectivityFailure(failure)) {
       try {
         const scheduled = await env.MAIL_RETRY.getByName(MAIL_RETRY_OBJECT_NAME).scheduleRetry();
@@ -852,11 +876,14 @@ async function fetchMailPage(session, page) {
   referer.searchParams.set("skin", session.skin);
   headers.set("Origin", PORTAL_BASE.replace(/\/$/, ""));
   headers.set("Referer", referer.toString());
-  const response = await tcpFetch(target.toString(), { method: "POST", headers, body: "" });
-  if (!response.ok) throw new Error(`Mail notifier list request failed: HTTP ${response.status}`);
-  const data = parseLooseJson(await response.text());
-  if (!data || typeof data.result === "undefined" || !Array.isArray(data.data0)) {
-    throw new Error("Mail notifier list response has an unexpected format");
+  const response = await tcpFetch(target.toString(), { method: "POST", headers, body: "", redirect:"manual" });
+  const raw=await response.text();
+  const data=parseLooseJson(raw);
+  const valid=response.ok && data && typeof data.result!=="undefined" && Array.isArray(data.data0);
+  if(!valid || data.success===false || !data.data0.length){
+    if(expiredPortal(response,valid ? String(data.message||data.msg||data.resultContent||"") : raw))throw Error("OA_SESSION_EXPIRED");
+    if(!response.ok)throw Error("Mail notifier list request failed: HTTP "+response.status);
+    if(!valid || data.success===false)throw Error("Mail notifier list response has an unexpected format");
   }
   return data.data0;
 }
@@ -982,22 +1009,34 @@ function escapeHtml(value) {
   return String(value || "").replace(/[&<>\"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 }
 __name(escapeHtml, "escapeHtml");
-async function logoutNotificationSession(session) {
-  if (!session?.usertoken) return;
-  const target = new URL("i/user/logout", API_BASE);
-  await tcpFetch(target.toString(), {
-    method: "POST",
-    headers: new Headers({
-      "User-Agent": SCHEDULER_API_UA,
-      "Content-Type": "application/json;charset=UTF-8",
-      "Emp-Info": session.empInfo,
-      did: SCHEDULER_DEVICE_ID,
-      language: "zh_CN"
-    }),
-    body: "{}"
-  });
+async function readWithSession(env,store,scan,key,initialized,log) {
+  let session=scan.session;
+  const read=()=>fetchMailboxMails(session,env.MAIL_STATE,env.MAIL_PAGE_LIMIT,initialized,log);
+  if(session){
+    try {
+      const mails=await read();
+      log.add("后台会话复用成功");
+      return {session,mails};
+    } catch(error){
+      if(error.message!=="OA_SESSION_EXPIRED")throw error;
+      await store.saveSession(scan.id,key,null);
+      log.add("后台会话失效，本轮重新登录一次");
+    }
+  }
+  const state=await readControl(env);
+  if(!state.enabled || state.changed!==JSON.parse(key)[0])throw Error("SCAN_CANCELLED");
+  session=await createNotificationSession(env);
+  log.add("后台登录成功，已建立门户会话");
+  const mails=await read();
+  await store.saveSession(scan.id,key,session);
+  return {session,mails};
 }
-__name(logoutNotificationSession, "logoutNotificationSession");
+function expiredPortal(response,raw){
+  const path=response.headers.get("location")||"";
+  if(response.status===401 || /\/defaultroot\/(?:login\.jsp|clientview\/common\/authTips\.jsp)|usertoken(?:\+|%20)*is(?:\+|%20)*null/i.test(path))return true;
+  if(response.status>=500)return false;
+  return /userToken\s+is\s+null|(?:会话|登录状态|登录信息|令牌|token)(?:已)?(?:失效|过期|超时)|请重新登录|<input[^>]+type=["']?password/i.test(raw);
+}
 function extractCookie(setCookie, name) {
   const match = String(setCookie || "").match(new RegExp(`(?:^|[,;]\\s*)${name}=([^;,"]+)`, "i"));
   return match?.[1] || "";
