@@ -15,7 +15,7 @@ export async function forward(env, message) {
     size += file.content.byteLength;
     if (size > 16*1024*1024) throw Error("MAIL_TOO_LARGE");
     return {filename:(file.filename || "附件").replace(/[\x00-\x1f\\/]/g,"_").slice(0,180),
-      type:file.mimeType || "application/octet-stream",disposition:"attachment",content:attachmentBase64(file.content)};
+      type:file.mimeType || "application/octet-stream",disposition:"attachment",content:file.content};
   });
   const subject = ("转发："+(message.subject || "新收件附件")).replace(/[\r\n]/g," ").slice(0,150);
   let result;
@@ -44,6 +44,7 @@ export async function deliver(env, epoch, message) {
   try {
     const payload = message.load ? await message.load() : message;
     if (!await active(env,epoch)) return false;
+    if (!payload.files?.length) throw Error("ATTACHMENT_MISSING");
     await forward(env,payload);
     done = 1;
     return true;
@@ -55,9 +56,3 @@ export async function deliver(env, epoch, message) {
 export async function deliveryDB(env){  const db=env.MAIL_STATE.withSession("first-primary");
   await db.prepare("CREATE TABLE IF NOT EXISTS mail_delivery_v2(epoch INTEGER,mid TEXT,channel TEXT,lease INTEGER,done INTEGER DEFAULT 0,PRIMARY KEY(epoch,mid,channel))").run();
 return db;}
-export function attachmentBase64(content) {
- const bytes=content instanceof ArrayBuffer ? new Uint8Array(content) : new Uint8Array(content.buffer,content.byteOffset,content.byteLength);
- let binary="";
- for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
- return btoa(binary);
-}

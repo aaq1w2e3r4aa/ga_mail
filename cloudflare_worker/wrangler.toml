@@ -21,9 +21,5 @@ database_id = "YOUR_D1_DATABASE_ID"
 name = "MAIL_RETRY"
 class_name = "MailRetryCoordinator"
 
-[vars]
-MAIL_FROM = "notify@example.com"
-TRANS_TO_MAIL = "recipient@example.com"
-
 [[send_email]]
 name = "EMAIL"

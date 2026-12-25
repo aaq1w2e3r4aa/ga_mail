@@ -31,7 +31,8 @@ assert.equal(response.status,200,await response.text());
 assert.equal(sent.length,1);
 assert.equal(sent[0].to,env.TRANS_TO_MAIL);
 assert.match(sent[0].text,/正文/);
-assert.equal(Buffer.from(sent[0].attachments[0].content,"base64").byteLength,2);
+assert.ok(sent[0].attachments[0].content instanceof ArrayBuffer);
+assert.equal(sent[0].attachments[0].content.byteLength,2);
 const app=read("public/app.js");
 const button={},result={classList:{toggle(){}}},head={querySelector:s=>s===".qq-send"?button:result},detail={};
 const ui={document:{querySelector:s=>s==="#mailDetail"?detail:head},state:{mailPageNo:2,token:"session"},escapeHtml:String,confirm:()=>true,makeEmpInfo:()=>"{}",getCurrentDeptId:()=>"",fetch:async(url,opts)=>{

@@ -1,7 +1,7 @@
 import {audit,errorCode} from "./audit.mjs";
 import {forward} from "./delivery.mjs";
 
-import {processQQ,loadQQ,resolveAttachment} from "./qq.mjs";
+import {queueQQ,processQQ,loadQQ,resolveAttachment} from "./qq.mjs";
 import {control,readControl,registerLogin,DEFAULT_RULE,plan} from "./control.mjs";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -571,11 +571,11 @@ async function runMailNotification(env, scheduledTime, { allowDelayedRetry = tru
     const qqEnv = {
       MAIL_STATE:env.MAIL_STATE, MAIL_FROM:env.MAIL_FROM, TRANS_TO_MAIL:env.TRANS_TO_MAIL, EMAIL:env.EMAIL
     };
-    const qqFailures = await processQQ(qqEnv,gate.changed,mails.map(mail=>({
+    await queueQQ(qqEnv,gate.changed,mails.map(mail=>({
       ...mail, received:parseMailTimestamp(mail.mailposttime), attached:hasMailAttachment(mail),
       userId:mail.mailuserid || mail.mailUserId || mail.mail_user_id || mail.receiveUserId
-    })), mail=>loadQQ(mail,PORTAL_BASE,requestQQ,(event,detail)=>audit(env,event,{source:"automatic",...detail})),runLog);
-    if (qqFailures) status = "error";
+    })));
+    try {
     if (!mails.length) {
       console.log("Mail notifier: no unseen mail in scanned pages", { scheduledTime });
       runLog.add("\u672A\u83B7\u53D6\u5230\u90AE\u4EF6\uFF0C\u65E0\u9700\u63A8\u9001");
@@ -601,6 +601,10 @@ async function runMailNotification(env, scheduledTime, { allowDelayedRetry = tru
         await env.MAIL_STATE.prepare("DELETE FROM mail_notifications WHERE mail_id = ? AND status = 'pending'").bind(String(mail.mailid)).run();
         throw error;
       }
+    }
+    } finally {
+      const qqFailures = await processQQ(qqEnv,gate.changed,mail=>loadQQ(mail,PORTAL_BASE,requestQQ,(event,detail)=>audit(env,event,{source:"automatic",...detail})),runLog);
+      if (qqFailures) status = "error";
     }
     runLog.add(`\u672C\u8F6E\u63A8\u9001\u5B8C\u6210\uFF0C\u6210\u529F ${sentCount} \u5C01`);
   } catch (error) {

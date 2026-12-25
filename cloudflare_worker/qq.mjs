@@ -2,7 +2,7 @@ import {errorCode} from "./audit.mjs";
 import {parseDocument, DomUtils} from "htmlparser2";
 import {active, deliver} from "./delivery.mjs";
 
-export async function processQQ(env, epoch, mails, load, log) {
+export async function queueQQ(env, epoch, mails) {
   if (!env.TRANS_TO_MAIL?.trim()) return 0;
   const db = env.MAIL_STATE.withSession("first-primary");
   await db.prepare("CREATE TABLE IF NOT EXISTS qq_queue(mid TEXT PRIMARY KEY, epoch INTEGER, metadata TEXT, attempt INTEGER DEFAULT 0)").run();
@@ -10,11 +10,15 @@ export async function processQQ(env, epoch, mails, load, log) {
   const enqueue = db.prepare("INSERT OR IGNORE INTO qq_queue(mid,epoch,metadata) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM mail_notifications WHERE mail_id=?)");
   for (const mail of mails) {
     const {mailid,mailsubject,mailpostername,mailposttime,received,attached,userId} = mail;
-    if (!(received > epoch)) continue;
+    if (!attached || !(received > epoch)) continue;
     const id = String(mailid);
     await enqueue.bind(id,epoch,JSON.stringify({mailid,mailsubject,mailpostername,mailposttime,received,attached,userId}),id).run();
   }
-  const pending = await db.prepare("SELECT mid,metadata FROM qq_queue WHERE epoch=? ORDER BY attempt,rowid LIMIT 20").bind(epoch).all();
+}
+export async function processQQ(env, epoch, load, log) {
+  if (!env.TRANS_TO_MAIL?.trim()) return 0;
+  const db = env.MAIL_STATE.withSession("first-primary");
+  const pending = await db.prepare("SELECT mid,metadata FROM qq_queue WHERE epoch=? AND EXISTS (SELECT 1 FROM mail_notifications WHERE mail_id=qq_queue.mid AND status='sent') ORDER BY attempt,rowid LIMIT 20").bind(epoch).all();
   let failures = 0;
   for (const {mid,metadata} of pending.results) {
     if (!await active(env,epoch)) break;
